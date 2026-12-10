@@ -66,3 +66,33 @@ The privacy page is a starter template, not legal advice. Before launch, replace
 
 ### Commercial readiness
 This is an MVP. The price comparison is not an AVM, and amenity scores are transparent heuristic indicators, not objective quality/safety ratings. Review API terms, service limits, accessibility, monitoring, error handling and legal compliance before production.
+
+## Open-data intelligence (branch: feature/bostadskoll-open-data)
+
+A new Swedish-language report is available at `/rapport`. It adds a shared `DataSection<T>` contract with explicit statuses (`success`, `partial`, `no_data`, `unavailable`, `error`), sources, retrieval timestamp, geographic level, period, and error/note fields.
+
+### Report API
+- `POST /api/analyze/intelligence` – aggregate report
+- `POST /api/analyze/market` – SCB market section
+- `POST /api/analyze/education` – schools / Kolada
+- `POST /api/analyze/safety` – Police / optional Brå dataset
+- `POST /api/analyze/environment` – SMHI / optional SGU and MCF layers
+- `POST /api/analyze/mobility` – OSM stops / optional Trafiklab
+- `POST /api/analyze/building` – optional Boverket / radon integrations
+- `POST /api/analyze/ownership-costs` – input-based price-per-m² calculation
+- `POST /api/analyze/brf` – BRF annual-report upload requirement
+
+All requests take `lat`, `lon`, and `municipality`; optional fields are `address`, `askingPrice`, and `areaSqm`. The aggregate endpoint runs provider groups concurrently. Individual section routes currently reuse the aggregate service, so they may perform more upstream work than strictly necessary; this is a follow-up optimization before high-volume production.
+
+### Provider and data-quality policy
+- SCB PxWebApi v2 requires a deliberately selected table and query. Configure `SCB_PXWEB_TABLE_URL` and `SCB_PXWEB_QUERY_JSON`; the response is kept with its source and table reference rather than inventing a universal national average.
+- Kolada municipality metadata is not school quality. School locations currently come from OSM; official Skolverket quality indicators need a selected indicator, school identifier and period before they can be responsibly compared.
+- Police event notices are not Brå crime statistics and are not address-level incidents. Brå data is optional via `BRA_DATA_URL`.
+- SMHI point forecast is live public data. SGU and MCF are regional map layers and need selected, queryable layer endpoints before a risk can be attached to a location.
+- Radon inside a building requires a measurement. Regional radon maps must not be presented as an indoor test.
+- Trafiklab requires an API key and a selected product endpoint. OSM stop locations are not departure boards or journey times.
+- Boverket energy declaration access may require an authorized integration and a verified building identifier.
+- BRF financial analysis requires the actual annual report; no balance sheet or debt ratio is fabricated.
+- A missing response is never converted to zero. The report shows its source, geographic scope, timestamp and limitation.
+
+Set the optional environment variables in `.env.example` only after confirming the chosen endpoint's schema, terms and authorization. The current report is a data-integration foundation, not a certified valuation, safety assessment, building inspection or investment recommendation.
