@@ -73,7 +73,11 @@ async function safeConfiguredProvider<T>(
   }
 }
 
-async function getScbMarket(municipality: string): Promise<DataSection<MarketData>> {\n  return getMunicipalHouseMarket(municipality);\n}\n\nasync function getKolada(municipality: string): Promise<DataSection<unknown>> {
+async function getScbMarket(municipality: string): Promise<DataSection<MarketData>> {
+  return getMunicipalHouseMarket(municipality);
+}
+
+async function getKolada(municipality: string): Promise<DataSection<unknown>> {
   try {
     const url = new URL("https://api.kolada.se/v2/municipality");
     url.searchParams.set("title", municipality);
