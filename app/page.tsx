@@ -62,7 +62,7 @@ export default function HomePage() {
             <div className="section-heading">
               <span className="kicker">BÖRJA HÄR</span>
               <h2>En bättre bostadsaffär börjar med rätt frågor.</h2>
-              <p>Ange adressen eller annonsen du är intresserad av. I den färdiga tjänsten samlar vi marknadsdata och områdesinformation i en tydlig rapport.</p>
+              <p>Ange adressen eller annonsen du är intresserad av. Samla marknadsdata, områdesfakta och riskindikatorer i en tydlig rapport.</p><p style={{marginTop:12}}><a className="text-link" href="/rapport" style={{fontWeight:800}}>Öppna fullständig fastighetsrapport →</a></p>
             </div>
             <div className="analysis-card">
               <div className="form-intro">
