@@ -133,92 +133,206 @@ async function geocode(query: string) {
   throw new Error("Vi kunde inte hitta adressen. Prova gatunamn och nummer först, följt av ort och kommun. För lantliga adresser kan du behöva välja plats på kartan.");
 }
 
-export async function analyzeProperty(addressQuery: string, askingPrice?: number, areaSqm?: number): Promise<PropertyAnalysis> {
+export type GeocodedProperty = {
+  address: string;
+  municipality: string;
+  coordinates: { lat: number; lon: number };
+  parcelId: string | null;
+  parcelUrl: string | null;
+  addressSource: string;
+};
+
+export type AmenitiesResult = {
+  amenities: Record<AmenityCategory, AmenitySummary>;
+  overallAmenityScore: number | null;
+  amenitiesStatus: "available" | "unavailable";
+  nearbyPlaces: NearbyPlace[];
+  source: string;
+  warning?: string;
+};
+
+export type SchoolsResult = { schools: NearbyPlace[]; status: "available" | "unavailable"; source: string; warning?: string };
+
+export type PoliceResult = {
+  events: PropertyAnalysis["policeEvents"];
+  status: "available" | "empty" | "unavailable";
+  source: string;
+  warning?: string;
+};
+
+export type ParcelResult = {
+  parcel: PropertyAnalysis["parcel"];
+  status: "available" | "not_found" | "unavailable" | "not_applicable";
+  source: string;
+  warning?: string;
+};
+
+export async function geocodeProperty(addressQuery: string): Promise<GeocodedProperty> {
   const geo = await geocode(addressQuery);
-  const { lat, lon } = geo;
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("Adressen gav inga giltiga koordinater.");
-  const warnings: string[] = [];
-  // Search a wider 5 km area so rural addresses still show the nearest school, shop,
-  // healthcare and transit option. The headline counts remain strictly within 1 km.
+  if (!Number.isFinite(geo.lat) || !Number.isFinite(geo.lon)) throw new Error("Adressen gav inga giltiga koordinater.");
+  return {
+    address: geo.display,
+    municipality: geo.municipality || "Sverige",
+    coordinates: { lat: geo.lat, lon: geo.lon },
+    parcelId: geo.parcelId || null,
+    parcelUrl: geo.parcelUrl || null,
+    addressSource: geo.source,
+  };
+}
+
+export function calculatePrice(askingPrice?: number, areaSqm?: number) {
+  const hasPrice = Number.isFinite(askingPrice) && Number(askingPrice) > 0 && Number.isFinite(areaSqm) && Number(areaSqm) > 0;
+  const pricePerSqm = hasPrice ? Math.round(Number(askingPrice) / Number(areaSqm)) : null;
+  const usableBenchmark = benchmark > 0 ? benchmark : null;
+  const differencePercent = pricePerSqm && usableBenchmark
+    ? Number((((pricePerSqm - usableBenchmark) / usableBenchmark) * 100).toFixed(1))
+    : null;
+  return {
+    pricePerSqm,
+    nationalBenchmark: usableBenchmark,
+    differencePercent,
+    benchmarkSource: process.env.NATIONAL_PRICE_SOURCE || "Ingen benchmark konfigurerad",
+    benchmarkNote: "Prisjämförelsen är endast vägledande. Jämför samma bostadstyp och lokala marknad; gårdar och lantbruksfastigheter ska inte jämföras med vanliga villor eller lägenheter.",
+  };
+}
+
+export async function analyzeAmenities(lat: number, lon: number): Promise<AmenitiesResult> {
   const searchRadiusMeters = 5000;
-  const overpassQuery = `[out:json][timeout:25];(\n    nwr(around:${searchRadiusMeters},${lat},${lon})[highway=bus_stop];
-    nwr(around:${searchRadiusMeters},${lat},${lon})[public_transport~"platform|stop_position|station"] ;
-    nwr(around:${searchRadiusMeters},${lat},${lon})[railway~"station|tram_stop|halt|stop"] ;
-    nwr(around:${searchRadiusMeters},${lat},${lon})[amenity~"bus_station|school|kindergarten|childcare|college|university|hospital|clinic|doctors|dentist|pharmacy|marketplace"] ;
-    nwr(around:${searchRadiusMeters},${lat},${lon})[healthcare];
-    nwr(around:${searchRadiusMeters},${lat},${lon})[shop];
-    nwr(around:${searchRadiusMeters},${lat},${lon})[leisure~"park|garden|sports_centre|pitch|swimming_pool|playground|fitness_centre|nature_reserve|common|track|stadium"] ;
-    nwr(around:${searchRadiusMeters},${lat},${lon})[landuse~"recreation_ground|forest|grass|meadow"] ;
-    nwr(around:${searchRadiusMeters},${lat},${lon})[natural~"wood|grassland"] ;
-  );out center tags;`;
+  const overpassQuery = `[out:json][timeout:25];(\n    nwr(around:${searchRadiusMeters},${lat},${lon})[highway=bus_stop];\n    nwr(around:${searchRadiusMeters},${lat},${lon})[public_transport~"platform|stop_position|station"] ;\n    nwr(around:${searchRadiusMeters},${lat},${lon})[railway~"station|tram_stop|halt|stop"] ;\n    nwr(around:${searchRadiusMeters},${lat},${lon})[amenity~"bus_station|hospital|clinic|doctors|dentist|pharmacy|marketplace"] ;\n    nwr(around:${searchRadiusMeters},${lat},${lon})[healthcare];\n    nwr(around:${searchRadiusMeters},${lat},${lon})[shop];\n    nwr(around:${searchRadiusMeters},${lat},${lon})[leisure~"park|garden|sports_centre|pitch|swimming_pool|playground|fitness_centre|nature_reserve|common|track|stadium"] ;\n    nwr(around:${searchRadiusMeters},${lat},${lon})[landuse~"recreation_ground|forest|grass|meadow"] ;\n    nwr(around:${searchRadiusMeters},${lat},${lon})[natural~"wood|grassland"] ;\n  );out center tags;`;
+
   let overpassData: any = { elements: [] };
   let overpassOk = false;
   for (const endpoint of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
     try {
-      const response = await fetch(endpoint, { method: "POST", headers: { "User-Agent": userAgent, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ data: overpassQuery }).toString(), signal: AbortSignal.timeout(30000), next: { revalidate: 604800 } });
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "User-Agent": userAgent, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ data: overpassQuery }).toString(),
+        signal: AbortSignal.timeout(30000),
+        next: { revalidate: 604800 },
+      });
       if (response.ok) { overpassData = await response.json(); overpassOk = true; break; }
     } catch { /* try the next public Overpass instance */ }
   }
-  if (!overpassOk) warnings.push("OpenStreetMap-området kunde inte hämtas just nu. Adressen är hittad, men närliggande platser saknas i den här rapporten.");
+
   const seen = new Set<string>();
   const places: NearbyPlace[] = (overpassData.elements || []).flatMap((element: any) => {
     const tags = element.tags || {}, category = categoryFor(tags);
     if (!category) return [];
     const pLat = Number(element.lat ?? element.center?.lat), pLon = Number(element.lon ?? element.center?.lon);
     if (!Number.isFinite(pLat) || !Number.isFinite(pLon)) return [];
-    const distance = Math.round(distanceMeters(lat, lon, pLat, pLon)); if (distance > searchRadiusMeters) return [];
+    const distance = Math.round(distanceMeters(lat, lon, pLat, pLon));
+    if (distance > searchRadiusMeters) return [];
     const name = placeName(tags, labels[category]);
-    const key = `${category}:${name}:${pLat.toFixed(5)}:${pLon.toFixed(5)}`; if (seen.has(key)) return []; seen.add(key);
+    const key = `${category}:${name}:${pLat.toFixed(5)}:${pLon.toFixed(5)}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
     return [{ name, category, distanceMeters: distance, lat: pLat, lon: pLon }];
   }).sort((a: NearbyPlace, b: NearbyPlace) => a.distanceMeters - b.distanceMeters);
 
   const amenities = {} as Record<AmenityCategory, AmenitySummary>;
   for (const category of categories) {
-    const matching = places.filter(p => p.category === category);
-    const withinOneKm = matching.filter(p => p.distanceMeters <= 1000);
-    const count = withinOneKm.length;
-    amenities[category] = { count, score: Math.min(100, Math.round(count / (category === "transport" ? 5 : category === "shop" ? 4 : 3) * 100)), nearest: matching[0] || null };
+    const matching = places.filter(place => place.category === category);
+    const count = matching.filter(place => place.distanceMeters <= 1000).length;
+    amenities[category] = {
+      count,
+      score: Math.min(100, Math.round(count / (category === "transport" ? 5 : category === "shop" ? 4 : 3) * 100)),
+      nearest: matching[0] || null,
+    };
   }
   const amenitiesStatus = overpassOk ? "available" : "unavailable";
-  const overallAmenityScore = amenitiesStatus === "available" && places.some(p => p.distanceMeters <= 1000) ? Math.round(categories.reduce((s, c) => s + amenities[c].score, 0) / categories.length) : null;
-
-  let policeEvents: PropertyAnalysis["policeEvents"] = [];
-  const municipality = geo.municipality || "Värnamo";
-  if (municipality !== "Sverige" && await acquireInterval("upstream:polisen:minimum-interval", 10)) {
-    try {
-      const u = new URL("https://polisen.se/api/events"); u.searchParams.set("locationname", municipality);
-      const r = await fetch(u, { headers: { "User-Agent": userAgent }, next: { revalidate: 900 } });
-      if (r.ok) { const rows = await r.json(); policeEvents = (Array.isArray(rows) ? rows : []).slice(0, 8).map((e: any) => ({ id: e.id, name: e.name || "Polishändelse", type: e.type || "Händelse", summary: e.summary || "", datetime: e.datetime || "", url: e.url })); }
-      else warnings.push("Polisens händelser kunde inte hämtas just nu.");
-    } catch { warnings.push("Polisens händelser kunde inte hämtas just nu."); }
-  } else warnings.push("Polisens händelser är tillfälligt inte uppdaterade i denna förfrågan.");
-
-  let parcel: PropertyAnalysis["parcel"] = null;
-  if (geo.parcelId) {
-    try {
-      const u = new URL(`https://tomtkarta.se/api/v1/parcel/${encodeURIComponent(geo.parcelId)}`); u.searchParams.set("lang", "sv");
-      const r = await fetch(u, { headers: { "User-Agent": userAgent }, next: { revalidate: 604800 } });
-      if (r.ok) {
-        const body = await r.json();
-        const facts: Array<{ label: string; value: string }> = [];
-        const collect = (obj: any, prefix = "") => { if (!obj || typeof obj !== "object" || facts.length >= 12) return; for (const [k, v] of Object.entries(obj)) { if (facts.length >= 12) break; const label = `${prefix}${k}`; if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") { if (/name|label|area|municip|parcel|fastighet|address|skifte|land|type|source/i.test(k)) facts.push({ label, value: String(v) }); } else if (v && typeof v === "object" && !Array.isArray(v)) collect(v, `${label}.`); } };
-        collect(body);
-        parcel = { id: geo.parcelId, label: body.label || body.designation || geo.display, url: body.canonical_url || geo.parcelUrl || `https://tomtkarta.se/fastighet/${geo.parcelId}`, facts };
-      } else warnings.push("Fastighetsgräns/fastighetsdata kunde inte hämtas från Tomtkarta.");
-    } catch { warnings.push("Fastighetsdata är tillfälligt otillgängliga."); }
-  }
-
-  const hasPrice = Number.isFinite(askingPrice) && Number(askingPrice) > 0 && Number.isFinite(areaSqm) && Number(areaSqm) > 0;
-  const pricePerSqm = hasPrice ? Math.round(Number(askingPrice) / Number(areaSqm)) : null;
-  const usableBenchmark = benchmark > 0 ? benchmark : null;
-  const differencePercent = pricePerSqm && usableBenchmark ? Number((((pricePerSqm - usableBenchmark) / usableBenchmark) * 100).toFixed(1)) : null;
+  const overallAmenityScore = overpassOk && places.some(place => place.distanceMeters <= 1000)
+    ? Math.round(categories.reduce((sum, category) => sum + amenities[category].score, 0) / categories.length)
+    : null;
   return {
-    address: geo.display, municipality, coordinates: { lat, lon }, radiusMeters: 1000, amenities, overallAmenityScore, amenitiesStatus, nearbyPlaces: places,
-    policeEvents, pricePerSqm, nationalBenchmark: usableBenchmark, differencePercent,
-    benchmarkSource: process.env.NATIONAL_PRICE_SOURCE || "Ingen benchmark konfigurerad",
-    benchmarkNote: "Prisjämförelsen är endast vägledande. Jämför samma bostadstyp och lokala marknad; gårdar och lantbruksfastigheter ska inte jämföras med vanliga villor eller lägenheter.",
-    parcel,
-    sources: { address: geo.source, amenities: "OpenStreetMap / Overpass API (1 km counts; nearest places searched within 5 km)", police: "Polismyndigheten – API över polisens händelser", price: process.env.NATIONAL_PRICE_SOURCE_URL || "https://www.hemnetgroup.se/", parcel: "Tomtkarta – Lantmäteriets öppna geodata (CC BY 4.0)" },
-    warnings
+    amenities, overallAmenityScore, amenitiesStatus, nearbyPlaces: places,
+    source: "OpenStreetMap / Overpass API (1 km counts; nearest places searched within 5 km)",
+    warning: overpassOk ? undefined : "OpenStreetMap-området kunde inte hämtas just nu. Närliggande platser saknas i den här rapporten.",
   };
+}
+
+export async function analyzeSchools(lat: number, lon: number): Promise<SchoolsResult> {
+  const radius = 5000;
+  const query = `[out:json][timeout:20];(\n    nwr(around:${radius},${lat},${lon})[amenity~"school|kindergarten|childcare|college|university"];\n    nwr(around:${radius},${lat},${lon})[building=school];\n  );out center tags;`;
+  for (const endpoint of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "User-Agent": userAgent, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ data: query }).toString(),
+        signal: AbortSignal.timeout(25000),
+        next: { revalidate: 604800 },
+      });
+      if (!response.ok) continue;
+      const data = await response.json();
+      const seen = new Set<string>();
+      const schools: NearbyPlace[] = (data.elements || []).flatMap((element: any) => {
+        const tags = element.tags || {};
+        const pLat = Number(element.lat ?? element.center?.lat), pLon = Number(element.lon ?? element.center?.lon);
+        if (!Number.isFinite(pLat) || !Number.isFinite(pLon)) return [];
+        const distance = Math.round(distanceMeters(lat, lon, pLat, pLon));
+        if (distance > radius) return [];
+        const name = placeName(tags, "Skola / förskola");
+        const key = `${name}:${pLat.toFixed(5)}:${pLon.toFixed(5)}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ name, category: "school" as const, distanceMeters: distance, lat: pLat, lon: pLon }];
+      }).sort((a: NearbyPlace, b: NearbyPlace) => a.distanceMeters - b.distanceMeters);
+      return { schools, status: "available", source: "OpenStreetMap / Overpass – skolor och förskolor inom 5 km" };
+    } catch { /* try the next public Overpass instance */ }
+  }
+  return { schools: [], status: "unavailable", source: "OpenStreetMap / Overpass", warning: "Skolor och förskolor kunde inte hämtas från kartkällan just nu." };
+}
+
+export async function getPoliceEvents(municipality: string): Promise<PoliceResult> {
+  if (!municipality || municipality === "Sverige") {
+    return { events: [], status: "unavailable", source: "Polismyndigheten", warning: "Kommun kunde inte identifieras för polisens händelsesökning." };
+  }
+  try {
+    if (!await acquireInterval("upstream:polisen:minimum-interval", 10)) {
+      return { events: [], status: "unavailable", source: "Polismyndigheten", warning: "Polisens API har en global begränsning på minst 10 sekunder mellan anrop. Försök uppdatera senare." };
+    }
+    const url = new URL("https://polisen.se/api/events");
+    url.searchParams.set("locationname", municipality);
+    const response = await fetch(url, { headers: { "User-Agent": userAgent }, next: { revalidate: 900 } });
+    if (!response.ok) throw new Error("Police API returned a non-success status");
+    const rows = await response.json();
+    const events = (Array.isArray(rows) ? rows : []).slice(0, 12).map((event: any) => ({
+      id: event.id, name: event.name || "Polishändelse", type: event.type || "Händelse",
+      summary: event.summary || "", datetime: event.datetime || "", url: event.url,
+    }));
+    return { events, status: events.length ? "available" : "empty", source: "Polismyndigheten – API över polisens händelser" };
+  } catch {
+    return { events: [], status: "unavailable", source: "Polismyndigheten", warning: "Polisens händelser kunde inte hämtas just nu." };
+  }
+}
+
+export async function getParcelInfo(parcelId: string | null, parcelUrl: string | null, fallbackLabel: string): Promise<ParcelResult> {
+  if (!parcelId) return { parcel: null, status: "not_applicable", source: "Tomtkarta" };
+  try {
+    const url = new URL(`https://tomtkarta.se/api/v1/parcel/${encodeURIComponent(parcelId)}`);
+    url.searchParams.set("lang", "sv");
+    const response = await fetch(url, { headers: { "User-Agent": userAgent }, next: { revalidate: 604800 } });
+    if (!response.ok) throw new Error("Parcel API returned a non-success status");
+    const body = await response.json();
+    const facts: Array<{ label: string; value: string }> = [];
+    const collect = (obj: any, prefix = "") => {
+      if (!obj || typeof obj !== "object" || facts.length >= 12) return;
+      for (const [key, value] of Object.entries(obj)) {
+        if (facts.length >= 12) break;
+        const label = `${prefix}${key}`;
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+          if (/name|label|area|municip|parcel|fastighet|address|skifte|land|type|source/i.test(key)) facts.push({ label, value: String(value) });
+        } else if (value && typeof value === "object" && !Array.isArray(value)) collect(value, `${label}.`);
+      }
+    };
+    collect(body);
+    const parcel = {
+      id: parcelId, label: body.label || body.designation || fallbackLabel,
+      url: body.canonical_url || parcelUrl || `https://tomtkarta.se/fastighet/${parcelId}`, facts,
+    };
+    return { parcel, status: "available", source: "Tomtkarta – Lantmäteriets öppna geodata (CC BY 4.0)" };
+  } catch {
+    return { parcel: null, status: "unavailable", source: "Tomtkarta", warning: "Fastighetsdata är tillfälligt otillgängliga." };
+  }
 }

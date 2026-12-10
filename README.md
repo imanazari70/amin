@@ -1,6 +1,6 @@
 # BostadsKoll – Swedish PropTech MVP
 
-Next.js 14 + TypeScript + App Router. Swedish-first UI with a property-analysis flow, local-area POIs, police event context, lead capture, privacy policy and SEO guides.
+Next.js 15 + TypeScript + App Router. Swedish-first UI with a property-analysis flow, local-area POIs, police event context, lead capture, privacy policy and SEO guides.
 
 ## Local development
 
@@ -22,16 +22,17 @@ Open http://localhost:3000.
 ## Features implemented
 
 - Address lookup through OpenStreetMap Nominatim on form submit (no public Nominatim autocomplete).
-- Nearby amenities from Overpass within 1,000 metres: public transport, schools, shops, healthcare and parks.
-- Counts, nearest named place and category scores.
-- Municipality-level recent event notices from the Swedish Police API.
+- Independent report APIs: address and price (`/api/analyze`), schools (`/api/analyze/schools`), nearby amenities (`/api/analyze/amenities`), police events (`/api/analyze/police`) and parcel data (`/api/analyze/parcel`).
+- The four report domains load concurrently after geocoding; each section has its own skeleton, status, error state and retry action.
+- Nearby amenities from Overpass: counts within 1,000 metres and nearest registered options within 5,000 metres (public transport, shops, healthcare, parks and recreation); schools and preschools are fetched independently.
+- Municipality-level recent event notices from the Swedish Police API, clearly distinguished from address-level crime statistics.
 - Price per square metre from user-entered asking price and floor area, compared with a configurable national reference value.
 - GDPR consent checkbox and email webhook.
 - `/integritetspolicy` privacy policy starter.
 - `/guider` and three Swedish SEO articles with metadata, canonical URLs and Article JSON-LD.
 - Sitemap and robots routes.
 - 7-day Next.js data cache for geocoding and Overpass; 15-minute cache for police events.
-- Per-IP rate limits: 20 analyses/minute and 5 email signups/minute.
+- Per-IP rate limits for base analysis and each independent data endpoint, plus 5 email signups/minute.
 - Security headers and `X-Powered-By` disabled.
 
 ## Environment variables
@@ -54,7 +55,7 @@ Configure Upstash Redis (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) f
 
 ### Swedish Police API
 - Events are municipality/county context, not precise incident locations. The API coordinates are approximate area-centre coordinates.
-- Police API policy requires at least 10 seconds between requests, a descriptive User-Agent, HTTPS, and a maximum 60 calls/hour. The implementation caches responses for 15 minutes and uses a shared 10-second request lock when Upstash Redis is configured. Without Redis, the lock is only per server process.
+- Police API policy requires at least 10 seconds between requests, a descriptive User-Agent, HTTPS, and a maximum 60 calls/hour. The implementation caches successful upstream responses for 15 minutes and uses a shared 10-second request lock when Upstash Redis is configured. Without Redis, the lock is only per server process.
 - Cite Polismyndigheten and link to the source documentation.
 
 ### National price comparison
