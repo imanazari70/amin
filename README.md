@@ -84,6 +84,10 @@ A new Swedish-language report is available at `/rapport`. It adds a shared `Data
 
 All requests take `lat`, `lon`, and `municipality`; optional fields are `address`, `askingPrice`, and `areaSqm`. The aggregate endpoint runs provider groups concurrently. Individual section routes currently reuse the aggregate service, so they may perform more upstream work than strictly necessary; this is a follow-up optimization before high-volume production.
 
+### SCB statistical-area matching (DeSO/RegSO 2025)
+
+The address coordinates are matched against SCB's official DeSO 2025 and RegSO 2025 polygon boundaries through the SCB WFS service. The municipality code is resolved from the official SCB market-table metadata; the WFS query is restricted to that municipality. DeSO/RegSO codes are returned as geographic join keys for future area-level statistics. Boundary responses are server-side cached for 24 hours. These statistical areas are not guaranteed to match colloquial neighbourhood names, and the area match itself is not a demographic or safety score. See [the area-data implementation notes](docs/v2.7-scb-statistical-areas.md).
+
 ### Provider and data-quality policy
 - **Market / transaction prices:** SCB PxWebApi v2 is queried automatically using table TAB1169 (sold permanent houses by municipality and property type). The adapter resolves the municipality code from SCB metadata and retrieves annual average purchase price and transaction count for the latest available years. This is a municipal mean for permanent houses, not apartment sales, individual deed records, or a street-level valuation. The source table documents its transaction-price filters and exclusions.
 - **Education:** school locations and coordinates are now requested from Skolverket's official compact-school-units API within 5 km. The report requests published statistics for up to eight nearby units. Missing or suppressed values remain missing. Kolada municipality metadata is shown separately and is not described as school quality.
