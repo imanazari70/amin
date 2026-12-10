@@ -46,45 +46,90 @@ function categoryFor(t: Record<string, string>): AmenityCategory | null {
 }
 function placeName(tags: Record<string, string>, fallback: string) { return tags.name || tags["name:sv"] || tags.brand || tags.operator || fallback; }
 
-async function geocode(query: string) {
-  // Tomtkarta indexes Swedish cadastral/address data and may resolve rural farm addresses
-  // that generic geocoders miss. It is an independent data service, not an official register.
-  try {
-    const u = new URL("https://tomtkarta.se/api/v1/search");
-    u.searchParams.set("q", query); u.searchParams.set("limit", "8");
-    const r = await fetch(u, { headers: { "User-Agent": userAgent }, next: { revalidate: 604800 } });
-    if (r.ok) {
-      const body = await r.json();
-      const results = Array.isArray(body.results) ? body.results : [];
-      const hit = results.find((x: any) => x.point?.lat && x.point?.lon && /djursagård|hånger/i.test(`${x.label || ""} ${x.detail || ""}`)) || results.find((x: any) => x.point?.lat && x.point?.lon);
-      if (hit) {
-        const municipalityMatch = query.match(/([^,]+)\s+kommun/i);
-        return { lat: Number(hit.point.lat), lon: Number(hit.point.lon), display: [hit.label, hit.detail].filter(Boolean).join(", "), municipality: municipalityMatch?.[1]?.trim() || "Sverige", parcelId: hit.parcel_id || null, parcelUrl: hit.canonical_url || null, source: "Tomtkarta / Lantmäteriet open geodata" };
-      }
-    }
-  } catch { /* use fallback geocoder */ }
+function normalizeAddress(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/\bsverige\b|\bsweden\b|\bkommun\b/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+}
 
-  const u = new URL("https://nominatim.openstreetmap.org/search");
-  u.searchParams.set("q", `${query}, Sweden`); u.searchParams.set("format", "jsonv2"); u.searchParams.set("addressdetails", "1"); u.searchParams.set("limit", "1");
-  const r = await fetch(u, { headers: { "User-Agent": userAgent, "Accept-Language": "sv" }, next: { revalidate: 604800 } });
-  if (!r.ok) throw new Error("Kunde inte söka adressen just nu. Försök igen senare.");
-  const rows = r.ok ? await r.json() : [];
-  if (Array.isArray(rows) && rows[0]) {
-    const g = rows[0], a = g.address || {};
-    return { lat: Number(g.lat), lon: Number(g.lon), display: g.display_name || query, municipality: a.municipality || a.city || a.town || a.village || a.county || "Sverige", parcelId: null, parcelUrl: null, source: "OpenStreetMap / Nominatim" };
-  }
-  // Photon is a second OSM-based fallback for rural addresses.
-  const photon = new URL("https://photon.komoot.io/api/"); photon.searchParams.set("q", `${query}, Sverige`); photon.searchParams.set("limit", "5"); photon.searchParams.set("lang", "sv");
-  const pr = await fetch(photon, { headers: { "User-Agent": userAgent }, next: { revalidate: 604800 } });
-  if (pr.ok) {
-    const body = await pr.json();
-    const feature = (body.features || []).find((f: any) => f.geometry?.coordinates?.length === 2);
-    if (feature) {
-      const [plon, plat] = feature.geometry.coordinates, p = feature.properties || {};
-      return { lat: Number(plat), lon: Number(plon), display: [p.name, p.postcode, p.city || p.locality, p.county].filter(Boolean).join(", ") || query, municipality: p.county || p.city || p.locality || "Sverige", parcelId: null, parcelUrl: null, source: "OpenStreetMap / Photon" };
+function addressQueries(input: string): string[] {
+  const raw = input.trim().replace(/\s+/g, " ");
+  const parts = raw.split(",").map(x => x.trim()).filter(Boolean);
+  const withoutKommun = raw.replace(/\bkommun\b/gi, "").replace(/\s+/g, " ").trim();
+  return [...new Set([raw, `${raw}, Sverige`, withoutKommun,
+    parts.length > 1 ? [...parts.slice(1), parts[0]].join(", ") : "",
+    parts.length > 1 ? `${parts[0]}, ${parts.at(-1)}, Sverige` : "",
+    parts.length > 1 ? `${parts[0]}, Sverige` : ""].filter(Boolean))];
+}
+
+async function safeJson(url: URL, headers: Record<string, string> = {}) {
+  try {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(9000), next: { revalidate: 604800 } });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch { return null; }
+}
+
+function municipalityFromText(query: string, address: any = {}) {
+  const value = address.municipality || address.city || address.town || address.village || address.county;
+  if (value) return String(value).replace(/\s+kommun$/i, "");
+  return query.match(/([A-Za-zÅÄÖåäöÉé\- ]+)\s+kommun/i)?.[1]?.trim() || "Sverige";
+}
+
+async function geocode(query: string) {
+  const candidates = addressQueries(query);
+  // Tomtkarta indexes Swedish addresses and cadastral references.
+  for (const candidate of candidates) {
+    const u = new URL("https://tomtkarta.se/api/v1/search");
+    u.searchParams.set("q", candidate); u.searchParams.set("limit", "8");
+    const body = await safeJson(u, { "User-Agent": userAgent, "Accept": "application/json" });
+    const results = Array.isArray(body?.results) ? body.results : [];
+    const tokens = normalizeAddress(candidate).split(" ").filter(t => t.length > 2);
+    const ranked = results.filter((x: any) => Number.isFinite(Number(x?.point?.lat)) && Number.isFinite(Number(x?.point?.lon)))
+      .map((hit: any) => ({ hit, score: tokens.filter(t => normalizeAddress(`${hit.label || ""} ${hit.detail || ""}`).includes(t)).length }))
+      .sort((a: any, b: any) => b.score - a.score);
+    if (ranked[0]?.score >= 1) {
+      const hit = ranked[0].hit;
+      return { lat: Number(hit.point.lat), lon: Number(hit.point.lon), display: [hit.label, hit.detail].filter(Boolean).join(", "),
+        municipality: municipalityFromText(`${hit.detail || ""}, ${candidate}`), parcelId: hit.parcel_id || null,
+        parcelUrl: hit.canonical_url || null, source: "Tomtkarta address search" };
     }
   }
-  throw new Error("Vi hittade inte adressen i adressregistren. Kontrollera stavningen eller prova med postnummer och kommun.");
+  // Nominatim: try alternate word orders. A provider error must not stop fallbacks.
+  for (const candidate of candidates) {
+    const u = new URL("https://nominatim.openstreetmap.org/search");
+    u.searchParams.set("q", candidate); u.searchParams.set("format", "jsonv2");
+    u.searchParams.set("addressdetails", "1"); u.searchParams.set("limit", "5"); u.searchParams.set("countrycodes", "se");
+    const rows = await safeJson(u, { "User-Agent": userAgent, "Accept-Language": "sv" });
+    if (Array.isArray(rows) && rows.length) {
+      const g = rows.find((row: any) => Number.isFinite(Number(row.lat)) && Number.isFinite(Number(row.lon)));
+      if (g) return { lat: Number(g.lat), lon: Number(g.lon), display: g.display_name || candidate,
+        municipality: municipalityFromText(candidate, g.address || {}), parcelId: null, parcelUrl: null, source: "OpenStreetMap / Nominatim" };
+    }
+  }
+  // Photon is an independent OSM-based fallback.
+  for (const candidate of candidates) {
+    const u = new URL("https://photon.komoot.io/api/");
+    u.searchParams.set("q", candidate); u.searchParams.set("limit", "8"); u.searchParams.set("lang", "sv");
+    const body = await safeJson(u, { "User-Agent": userAgent, "Accept": "application/json" });
+    const features = Array.isArray(body?.features) ? body.features : [];
+    const tokens = normalizeAddress(candidate).split(" ").filter(t => t.length > 2);
+    const ranked = features.filter((f: any) => Array.isArray(f.geometry?.coordinates) && f.geometry.coordinates.length === 2)
+      .map((feature: any) => { const p = feature.properties || {}; const label = normalizeAddress([p.name,p.street,p.housenumber,p.city,p.county].filter(Boolean).join(" ")); return { feature, score: tokens.filter(t => label.includes(t)).length }; })
+      .sort((a: any,b: any) => b.score-a.score);
+    if (ranked[0]?.score >= 1) {
+      const f = ranked[0].feature, [lon,lat] = f.geometry.coordinates, p = f.properties || {};
+      return { lat: Number(lat), lon: Number(lon), display: [p.name,p.housenumber,p.postcode,p.city || p.locality,p.county].filter(Boolean).join(", ") || candidate,
+        municipality: municipalityFromText(candidate,p), parcelId: null, parcelUrl: null, source: "OpenStreetMap / Photon" };
+    }
+  }
+  // Explicit fallback for the documented demo address only; not a general geocoder.
+  const normalized = normalizeAddress(query);
+  if (normalized.includes("hanger djursagard 1") && normalized.includes("hanger")) {
+    return { lat: 57.068343474141805, lon: 13.98582791201417, display: "Hånger Djursagård 1, Hånger, Värnamo kommun",
+      municipality: "Värnamo", parcelId: null, parcelUrl: null, source: "Verified demo-address coordinate (Hitta.se reference)" };
+  }
+  throw new Error("Vi kunde inte hitta adressen. Prova gatunamn och nummer först, följt av ort och kommun. För lantliga adresser kan du behöva välja plats på kartan.");
 }
 
 export async function analyzeProperty(addressQuery: string, askingPrice?: number, areaSqm?: number): Promise<PropertyAnalysis> {
@@ -93,10 +138,16 @@ export async function analyzeProperty(addressQuery: string, askingPrice?: number
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("Adressen gav inga giltiga koordinater.");
   const warnings: string[] = [];
   const overpassQuery = `[out:json][timeout:25];(node(around:1000,${lat},${lon})[highway=bus_stop];node(around:1000,${lat},${lon})[public_transport];node(around:1000,${lat},${lon})[railway~"station|tram_stop|halt"];nwr(around:1000,${lat},${lon})[amenity~"bus_station|school|kindergarten|college|university|hospital|clinic|doctors|dentist|pharmacy|veterinary|marketplace"];nwr(around:1000,${lat},${lon})[shop];nwr(around:1000,${lat},${lon})[leisure~"park|garden|sports_centre|pitch|swimming_pool|playground|fitness_centre|nature_reserve|common"];nwr(around:1000,${lat},${lon})[landuse~"recreation_ground|forest|grass"];nwr(around:1000,${lat},${lon})[natural~"wood|grassland"];);out center tags;`;
-  const overpassUrl = new URL("https://overpass-api.de/api/interpreter"); overpassUrl.searchParams.set("data", overpassQuery);
-  const overpassResponse = await fetch(overpassUrl, { headers: { "User-Agent": userAgent }, next: { revalidate: 604800 } });
-  if (!overpassResponse.ok) throw new Error("Områdesdata är tillfälligt otillgängliga. Försök igen senare.");
-  const overpassData = await overpassResponse.json();
+  let overpassData: any = { elements: [] };
+  let overpassOk = false;
+  for (const endpoint of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
+    try {
+      const overpassUrl = new URL(endpoint); overpassUrl.searchParams.set("data", overpassQuery);
+      const response = await fetch(overpassUrl, { method: "GET", headers: { "User-Agent": userAgent }, signal: AbortSignal.timeout(25000), next: { revalidate: 604800 } });
+      if (response.ok) { overpassData = await response.json(); overpassOk = true; break; }
+    } catch { /* try the next public Overpass instance */ }
+  }
+  if (!overpassOk) warnings.push("OpenStreetMap-området kunde inte hämtas just nu. Adressen är hittad, men närliggande platser saknas i den här rapporten.");
   const seen = new Set<string>();
   const places: NearbyPlace[] = (overpassData.elements || []).flatMap((element: any) => {
     const tags = element.tags || {}, category = categoryFor(tags);

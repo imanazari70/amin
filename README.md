@@ -65,17 +65,3 @@ The privacy page is a starter template, not legal advice. Before launch, replace
 
 ### Commercial readiness
 This is an MVP. The price comparison is not an AVM, and amenity scores are transparent heuristic indicators, not objective quality/safety ratings. Review API terms, service limits, accessibility, monitoring, error handling and legal compliance before production.
-
-## Additional property data providers (V2.1)
-
-- Address resolution now tries Tomtkarta's bounded Swedish address/parcel search first, then Nominatim, then Photon. Tomtkarta calls are server-side because its API does not send CORS headers.
-- When Tomtkarta returns a parcel ID, the report also links to the parcel page and requests the source-qualified parcel summary. This is not an official register extract and does not provide ownership details.
-- Nearby OSM data now includes transit, schools/pre-schools, shops, healthcare, parks/green areas and sports/recreation facilities. Results include coordinates and straight-line distances, deduplicated by category/name/location.
-- The analysis endpoint allows address-only analysis. Price and floor area are optional but must be provided together to calculate price per m².
-- The UI includes an OSM map, a nearby-place list, source attribution and a reproducible Hånger Djursagård 1 demo prefill.
-- The Hemnet URL field is stored only as a user-supplied reference. There is no official free public Hemnet listing API, so the app does not scrape listing content or automatically import price/area. The user enters those values manually.
-- The national benchmark is disabled by default (`NEXT_PUBLIC_NATIONAL_PRICE_PER_SQM=0`). Configure a current, defensible benchmark by property type and region before showing a price comparison.
-
-### Hånger Djursagård 1 test case
-
-See `docs/test-hanger-djursagard.md` for the listing facts and an independently sourced geographic cross-check. The Hitta.se coordinate is 57.068343474141805, 13.98582791201417. Hitta.se reports the nearest green area at about 172 m, water at about 999 m, 24 Sju Hånger at about an 11-minute walk, and Hånger Skola at 2,279 m. These are validation references only, not a BostadsKoll API feed. Live Overpass/Tomtkarta calls must be verified after deployment from a network-enabled environment.
