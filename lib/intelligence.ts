@@ -1,5 +1,6 @@
 import { analyzeAmenities, analyzeSchools, getPoliceEvents } from "@/lib/property-analysis";
 import { DataSection, noData, section, unavailable } from "@/lib/data-contract";
+import { getMunicipalHouseMarket } from "@/lib/scb-statistics";
 
 export type IntelligenceInput = {
   lat: number;
@@ -11,7 +12,7 @@ export type IntelligenceInput = {
 };
 
 type JsonRecord = Record<string, unknown>;
-type MarketData = { provider: string; payload: unknown; tableUrl: string };
+type MarketData = NonNullable<Awaited<ReturnType<typeof getMunicipalHouseMarket>>["data"]>;
 type EducationData = { nearbySchools: unknown[]; koladaMunicipality: unknown | null };
 type SafetyData = { policeEvents: unknown[]; bra: unknown | null };
 type EnvironmentData = { weather: unknown | null; geology: unknown | null; flood: unknown | null };
@@ -72,21 +73,7 @@ async function safeConfiguredProvider<T>(
   }
 }
 
-async function getScbMarket(): Promise<DataSection<MarketData>> {
-  const tableUrl = process.env.SCB_PXWEB_TABLE_URL;
-  if (!tableUrl) return noData(SOURCES.scb, "SCB PxWebApi v2 är förberett. För مقایسه معاملات محلی باید شناسه جدول مناسب برای bostadstyp و geografisk nivå در SCB_PXWEB_TABLE_URL تنظیم شود.", "kommun / län");
-  try {
-    const query = configuredJson("SCB_PXWEB_QUERY_JSON");
-    const payload = query
-      ? await getJson(tableUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(query) }, 86400)
-      : await getJson(tableUrl, {}, 86400);
-    return section({ status: "success", data: { provider: "SCB PxWebApi v2", payload, tableUrl }, source: [SOURCES.scb, tableUrl], geographicLevel: "Enligt vald SCB-tabell" });
-  } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.scb, tableUrl], geographicLevel: "SCB-tabell", error: error instanceof Error ? error.message : "SCB kunde inte nås." });
-  }
-}
-
-async function getKolada(municipality: string): Promise<DataSection<unknown>> {
+async function getScbMarket(municipality: string): Promise<DataSection<MarketData>> {\n  return getMunicipalHouseMarket(municipality);\n}\n\nasync function getKolada(municipality: string): Promise<DataSection<unknown>> {
   try {
     const url = new URL("https://api.kolada.se/v2/municipality");
     url.searchParams.set("title", municipality);
@@ -206,7 +193,7 @@ function getBrf(): DataSection<BrfData> {
 
 export async function getPropertyIntelligence(input: IntelligenceInput) {
   const [market, education, safety, environment, mobility, building] = await Promise.all([
-    getScbMarket(),
+    getScbMarket(input.municipality),
     getEducation(input.lat, input.lon, input.municipality),
     getPolice(input.municipality),
     getEnvironment(input.lat, input.lon),
