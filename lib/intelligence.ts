@@ -1,6 +1,7 @@
 import { analyzeAmenities, analyzeSchools, getPoliceEvents } from "@/lib/property-analysis";
 import { DataSection, noData, section, unavailable } from "@/lib/data-contract";
 import { getMunicipalHouseMarket } from "@/lib/scb-statistics";
+import { getScbArea } from "@/lib/scb-area";
 
 export type IntelligenceInput = {
   lat: number;
@@ -228,9 +229,10 @@ export async function getPropertyIntelligence(input: IntelligenceInput) {
     getMobility(input.lat, input.lon),
     getBuilding(),
   ]);
+  const area = await getScbArea(input.lat, input.lon, market.data?.municipalityCode ?? null, input.municipality);
   const ownershipCosts = getOwnershipCosts(input);
   const brf = getBrf();
-  const sections: Record<string, DataSection<unknown>> = { market, education, safety, environment, mobility, building, ownershipCosts, brf };
+  const sections: Record<string, DataSection<unknown>> = { area, market, education, safety, environment, mobility, building, ownershipCosts, brf };
   const values = Object.values(sections);
   const available = values.filter(x => x.status === "success" || x.status === "partial").length;
   const noDataCount = values.filter(x => x.status === "no_data" || x.status === "unavailable").length;
