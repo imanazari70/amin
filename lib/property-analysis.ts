@@ -10,6 +10,7 @@ export type PropertyAnalysis = {
   radiusMeters: number;
   amenities: Record<AmenityCategory, AmenitySummary>;
   overallAmenityScore: number | null;
+  amenitiesStatus: "available" | "unavailable";
   nearbyPlaces: NearbyPlace[];
   policeEvents: Array<{ id: number | string; name: string; type: string; summary: string; datetime: string; url?: string }>;
   pricePerSqm: number | null;
@@ -37,11 +38,11 @@ function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: number) 
 }
 function categoryFor(t: Record<string, string>): AmenityCategory | null {
   if (t.highway === "bus_stop" || t.public_transport || ["station", "tram_stop", "halt"].includes(t.railway || "") || t.amenity === "bus_station") return "transport";
-  if (["school", "kindergarten", "college", "university"].includes(t.amenity || "") || t.building === "school") return "school";
+  if (["school", "kindergarten", "childcare", "college", "university"].includes(t.amenity || "") || t.building === "school") return "school";
   if (t.shop || t.amenity === "marketplace") return "shop";
-  if (["hospital", "clinic", "doctors", "dentist", "pharmacy", "veterinary"].includes(t.amenity || "")) return "health";
+  if (["hospital", "clinic", "doctors", "dentist", "pharmacy", "veterinary"].includes(t.amenity || "") || t.healthcare) return "health";
   if (["park", "garden", "nature_reserve", "common"].includes(t.leisure || "") || ["recreation_ground", "forest", "grass"].includes(t.landuse || "") || ["wood", "grassland"].includes(t.natural || "")) return "park";
-  if (["sports_centre", "pitch", "swimming_pool", "playground", "fitness_centre"].includes(t.leisure || "") || ["sports_centre", "pitch", "swimming_pool", "playground"].includes(t.leisure || "")) return "recreation";
+  if (["sports_centre", "pitch", "swimming_pool", "playground", "fitness_centre", "track", "stadium"].includes(t.leisure || "") || t.sport) return "recreation";
   return null;
 }
 function placeName(tags: Record<string, string>, fallback: string) { return tags.name || tags["name:sv"] || tags.brand || tags.operator || fallback; }
@@ -137,13 +138,24 @@ export async function analyzeProperty(addressQuery: string, askingPrice?: number
   const { lat, lon } = geo;
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("Adressen gav inga giltiga koordinater.");
   const warnings: string[] = [];
-  const overpassQuery = `[out:json][timeout:25];(node(around:1000,${lat},${lon})[highway=bus_stop];node(around:1000,${lat},${lon})[public_transport];node(around:1000,${lat},${lon})[railway~"station|tram_stop|halt"];nwr(around:1000,${lat},${lon})[amenity~"bus_station|school|kindergarten|college|university|hospital|clinic|doctors|dentist|pharmacy|veterinary|marketplace"];nwr(around:1000,${lat},${lon})[shop];nwr(around:1000,${lat},${lon})[leisure~"park|garden|sports_centre|pitch|swimming_pool|playground|fitness_centre|nature_reserve|common"];nwr(around:1000,${lat},${lon})[landuse~"recreation_ground|forest|grass"];nwr(around:1000,${lat},${lon})[natural~"wood|grassland"];);out center tags;`;
+  // Search a wider 5 km area so rural addresses still show the nearest school, shop,
+  // healthcare and transit option. The headline counts remain strictly within 1 km.
+  const searchRadiusMeters = 5000;
+  const overpassQuery = `[out:json][timeout:25];(\n    nwr(around:${searchRadiusMeters},${lat},${lon})[highway=bus_stop];
+    nwr(around:${searchRadiusMeters},${lat},${lon})[public_transport~"platform|stop_position|station"] ;
+    nwr(around:${searchRadiusMeters},${lat},${lon})[railway~"station|tram_stop|halt|stop"] ;
+    nwr(around:${searchRadiusMeters},${lat},${lon})[amenity~"bus_station|school|kindergarten|childcare|college|university|hospital|clinic|doctors|dentist|pharmacy|marketplace"] ;
+    nwr(around:${searchRadiusMeters},${lat},${lon})[healthcare];
+    nwr(around:${searchRadiusMeters},${lat},${lon})[shop];
+    nwr(around:${searchRadiusMeters},${lat},${lon})[leisure~"park|garden|sports_centre|pitch|swimming_pool|playground|fitness_centre|nature_reserve|common|track|stadium"] ;
+    nwr(around:${searchRadiusMeters},${lat},${lon})[landuse~"recreation_ground|forest|grass|meadow"] ;
+    nwr(around:${searchRadiusMeters},${lat},${lon})[natural~"wood|grassland"] ;
+  );out center tags;`;
   let overpassData: any = { elements: [] };
   let overpassOk = false;
   for (const endpoint of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
     try {
-      const overpassUrl = new URL(endpoint); overpassUrl.searchParams.set("data", overpassQuery);
-      const response = await fetch(overpassUrl, { method: "GET", headers: { "User-Agent": userAgent }, signal: AbortSignal.timeout(25000), next: { revalidate: 604800 } });
+      const response = await fetch(endpoint, { method: "POST", headers: { "User-Agent": userAgent, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ data: overpassQuery }).toString(), signal: AbortSignal.timeout(30000), next: { revalidate: 604800 } });
       if (response.ok) { overpassData = await response.json(); overpassOk = true; break; }
     } catch { /* try the next public Overpass instance */ }
   }
@@ -154,7 +166,7 @@ export async function analyzeProperty(addressQuery: string, askingPrice?: number
     if (!category) return [];
     const pLat = Number(element.lat ?? element.center?.lat), pLon = Number(element.lon ?? element.center?.lon);
     if (!Number.isFinite(pLat) || !Number.isFinite(pLon)) return [];
-    const distance = Math.round(distanceMeters(lat, lon, pLat, pLon)); if (distance > 1000) return [];
+    const distance = Math.round(distanceMeters(lat, lon, pLat, pLon)); if (distance > searchRadiusMeters) return [];
     const name = placeName(tags, labels[category]);
     const key = `${category}:${name}:${pLat.toFixed(5)}:${pLon.toFixed(5)}`; if (seen.has(key)) return []; seen.add(key);
     return [{ name, category, distanceMeters: distance, lat: pLat, lon: pLon }];
@@ -163,10 +175,12 @@ export async function analyzeProperty(addressQuery: string, askingPrice?: number
   const amenities = {} as Record<AmenityCategory, AmenitySummary>;
   for (const category of categories) {
     const matching = places.filter(p => p.category === category);
-    const count = matching.length;
+    const withinOneKm = matching.filter(p => p.distanceMeters <= 1000);
+    const count = withinOneKm.length;
     amenities[category] = { count, score: Math.min(100, Math.round(count / (category === "transport" ? 5 : category === "shop" ? 4 : 3) * 100)), nearest: matching[0] || null };
   }
-  const overallAmenityScore = places.length ? Math.round(categories.reduce((s, c) => s + amenities[c].score, 0) / categories.length) : null;
+  const amenitiesStatus = overpassOk ? "available" : "unavailable";
+  const overallAmenityScore = amenitiesStatus === "available" && places.some(p => p.distanceMeters <= 1000) ? Math.round(categories.reduce((s, c) => s + amenities[c].score, 0) / categories.length) : null;
 
   let policeEvents: PropertyAnalysis["policeEvents"] = [];
   const municipality = geo.municipality || "Värnamo";
@@ -199,12 +213,12 @@ export async function analyzeProperty(addressQuery: string, askingPrice?: number
   const usableBenchmark = benchmark > 0 ? benchmark : null;
   const differencePercent = pricePerSqm && usableBenchmark ? Number((((pricePerSqm - usableBenchmark) / usableBenchmark) * 100).toFixed(1)) : null;
   return {
-    address: geo.display, municipality, coordinates: { lat, lon }, radiusMeters: 1000, amenities, overallAmenityScore, nearbyPlaces: places,
+    address: geo.display, municipality, coordinates: { lat, lon }, radiusMeters: 1000, amenities, overallAmenityScore, amenitiesStatus, nearbyPlaces: places,
     policeEvents, pricePerSqm, nationalBenchmark: usableBenchmark, differencePercent,
     benchmarkSource: process.env.NATIONAL_PRICE_SOURCE || "Ingen benchmark konfigurerad",
     benchmarkNote: "Prisjämförelsen är endast vägledande. Jämför samma bostadstyp och lokala marknad; gårdar och lantbruksfastigheter ska inte jämföras med vanliga villor eller lägenheter.",
     parcel,
-    sources: { address: geo.source, amenities: "OpenStreetMap / Overpass API", police: "Polismyndigheten – API över polisens händelser", price: process.env.NATIONAL_PRICE_SOURCE_URL || "https://www.hemnetgroup.se/", parcel: "Tomtkarta – Lantmäteriets öppna geodata (CC BY 4.0)" },
+    sources: { address: geo.source, amenities: "OpenStreetMap / Overpass API (1 km counts; nearest places searched within 5 km)", police: "Polismyndigheten – API över polisens händelser", price: process.env.NATIONAL_PRICE_SOURCE_URL || "https://www.hemnetgroup.se/", parcel: "Tomtkarta – Lantmäteriets öppna geodata (CC BY 4.0)" },
     warnings
   };
 }

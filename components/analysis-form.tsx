@@ -6,7 +6,7 @@ import { ArrowRight, Link2, MapPin, Sparkles, LoaderCircle, Mail, CheckCircle2 }
 type Analysis = {
   address: string; municipality: string; coordinates: { lat: number; lon: number }; radiusMeters: number;
   amenities: Record<string, { count: number; score: number; nearest: { name: string; distanceMeters: number; lat: number; lon: number } | null }>;
-  overallAmenityScore: number | null; nearbyPlaces: Array<{ name: string; category: string; distanceMeters: number; lat: number; lon: number }>;
+  overallAmenityScore: number | null; amenitiesStatus: "available" | "unavailable"; nearbyPlaces: Array<{ name: string; category: string; distanceMeters: number; lat: number; lon: number }>;
   policeEvents: Array<{ id: string | number; name: string; type: string; summary: string; datetime: string; url?: string }>;
   pricePerSqm: number | null; nationalBenchmark: number | null; differencePercent: number | null; benchmarkSource: string;
   benchmarkNote: string; parcel: { id: string; label: string; url: string; facts: Array<{ label: string; value: string }> } | null;
@@ -61,7 +61,7 @@ export default function AnalysisForm() {
         <button className="btn btn-dark form-submit" type="submit" disabled={loading}>
           {loading ? <><LoaderCircle size={16} className="spin"/> Analyserar adressen…</> : <><Sparkles size={16}/> Analysera bostad <ArrowRight size={16}/></>}
         </button>
-        <p className="form-note">Vi söker först i svensk fastighets- och adressdata via Tomtkarta och använder Nominatim som reserv. Områdets platser hämtas från OpenStreetMap inom 1 000 meter.</p>
+        <p className="form-note">Vi söker först i svensk fastighets- och adressdata via Tomtkarta och använder Nominatim som reserv. Närservice räknas inom 1 km och närmaste registrerade alternativ söks inom 5 km.</p>
       </form>
       {error && <div className="notice error-notice" role="alert">{error}</div>}
       {result && (
@@ -72,11 +72,12 @@ export default function AnalysisForm() {
           {result.parcel && <div className="parcel-panel"><h4>Fastighetsinformation</h4><p><strong>{result.parcel.label}</strong></p><a href={result.parcel.url} target="_blank" rel="noreferrer">Visa fastigheten och gränser på Tomtkarta <ArrowRight size={13}/></a><p className="source-note">© Lantmäteriet, Fastighetsindelning (CC BY 4.0), via Tomtkarta. Inte ett officiellt registerutdrag.</p></div>}
           <h4>Områdeskarta</h4><div className="analysis-map"><iframe title="Karta över bostaden" src={mapUrl} loading="lazy" referrerPolicy="no-referrer"/></div>
           <h4>Service inom 1 km</h4>
-          <div className="amenity-grid">
-            {Object.entries(result.amenities).map(([key, item]) => <div className="amenity-item" key={key}><span>{categoryLabels[key] || key}</span><strong>{item.count}</strong><small>{item.nearest ? `${item.nearest.name} · ${item.nearest.distanceMeters} m` : "Inga registrerade objekt inom 1 km"}</small></div>)}
-          </div>
-          <h4>Platser nära bostaden</h4>
-          {result.nearbyPlaces.length ? <div className="nearby-list">{result.nearbyPlaces.slice(0, 12).map((place, i) => <div className="nearby-row" key={`${place.name}-${i}`}><span><strong>{place.name}</strong><small>{categoryLabels[place.category] || place.category}</small></span><b>{place.distanceMeters} m</b></div>)}</div> : <p className="empty-note">OpenStreetMap returnerade inga platser i radien. Det betyder inte säkert att tjänster saknas.</p>}
+          <p className="source-note">Antal objekt inom 1 km. Närmaste alternativ söks separat inom 5 km, vilket är särskilt viktigt på landsbygden.</p>
+          {result.amenitiesStatus === "unavailable" ? <p className="empty-note">Kartdatat kunde inte hämtas just nu. Vi visar därför inga antal eller poäng – det betyder inte att service saknas.</p> : <div className="amenity-grid">
+            {Object.entries(result.amenities).map(([key, item]) => <div className="amenity-item" key={key}><span>{categoryLabels[key] || key}</span><strong>{item.count}</strong><small>{item.nearest ? (item.nearest.distanceMeters <= 1000 ? `${item.nearest.name} · ${item.nearest.distanceMeters} m` : `Närmast: ${item.nearest.name} · ${(item.nearest.distanceMeters / 1000).toFixed(1).replace(".", ",")} km (utanför 1 km)`) : "Inget objekt registrerat i kartkällan"}</small></div>)}
+          </div>}
+          <h4>Närmaste platser inom 5 km</h4>
+          {result.nearbyPlaces.length ? <div className="nearby-list">{result.nearbyPlaces.slice(0, 20).map((place, i) => <div className="nearby-row" key={`${place.name}-${i}`}><span><strong>{place.name}</strong><small>{categoryLabels[place.category] || place.category}</small></span><b>{place.distanceMeters >= 1000 ? `${(place.distanceMeters / 1000).toFixed(1).replace(".", ",")} km` : `${place.distanceMeters} m`}</b></div>)}</div> : <p className="empty-note">{result.amenitiesStatus === "unavailable" ? "Platserna kunde inte hämtas på grund av ett fel i karttjänsten." : "Inga relevanta platser är registrerade i OpenStreetMap inom 5 km. Kontrollera även kommunens egna kartor och verksamhetsregister."}</p>}
           <h4>Senaste händelser i kommunen</h4>
           <p className="source-note">Uppgifterna kommer från Polismyndigheten och avser kommunen, inte den exakta adressen.</p>
           {result.policeEvents.length ? <div className="event-list">{result.policeEvents.slice(0, 5).map(event => <div className="event-item" key={event.id}><strong>{event.type}</strong><span>{event.name}</span><small>{event.datetime}</small>{event.summary && <p>{event.summary}</p>}</div>)}</div> : <p className="empty-note">Inga händelser finns i det aktuella API-svaret eller datan kunde inte hämtas.</p>}
