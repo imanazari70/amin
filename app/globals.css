@@ -1,0 +1,92 @@
+:root {
+  --pine: #1f3d36; --birch: #f6f7f4; --falu: #9b2a1f; --slate: #56645f; --mist: #dde4e0; --paper: #ffffff;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --pine: #cfe3db; --birch: #121a18; --falu: #e0705f; --slate: #9db0a9; --mist: #2a3633; --paper: #1a2422; color-scheme: dark; }
+}
+* { box-sizing: border-box; margin: 0; }
+body { font-family: var(--font), system-ui, sans-serif; background: var(--birch); color: var(--pine); line-height: 1.55; font-size: 1.0625rem; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--falu); outline-offset: 3px; }
+
+.top { display: flex; justify-content: space-between; align-items: center; padding: 1.25rem clamp(1rem, 5vw, 4rem); }
+.logo { font-weight: 800; font-size: 1.25rem; text-decoration: none; letter-spacing: -0.02em; }
+.top nav { display: flex; gap: 1.5rem; }
+.top nav a { text-decoration: none; color: var(--slate); }
+.top nav a:hover { color: var(--pine); }
+
+main > section { padding: clamp(3rem, 8vw, 6rem) clamp(1rem, 5vw, 4rem); max-width: 1200px; margin: 0 auto; }
+h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800; max-width: 12ch; }
+h2 { font-size: clamp(1.75rem, 3.5vw, 2.5rem); letter-spacing: -0.02em; margin-bottom: 1.5rem; }
+.hero { display: grid; grid-template-columns: 1.1fr 1fr; gap: clamp(2rem, 5vw, 5rem); align-items: start; }
+.pitch p { margin-top: 1.5rem; max-width: 42ch; color: var(--slate); font-size: 1.2rem; }
+
+.analyzer { background: var(--paper); border: 1px solid var(--mist); border-radius: 18px; padding: 1.75rem; }
+.analyzer form { display: grid; gap: 0.5rem; }
+.analyzer label { font-weight: 600; font-size: 0.95rem; margin-top: 0.5rem; }
+.analyzer input { font: inherit; padding: 0.85rem 1rem; border: 1.5px solid var(--mist); border-radius: 10px; background: var(--birch); color: var(--pine); }
+.analyzer input:focus { border-color: var(--pine); outline: none; }
+.analyzer button, .cta { margin-top: 1rem; font: inherit; font-weight: 700; padding: 1rem; border: 0; border-radius: 10px; background: var(--falu); color: #fff; cursor: pointer; text-align: center; text-decoration: none; display: block; }
+.analyzer button:hover, .cta:hover { filter: brightness(1.08); }
+.error { color: var(--falu); font-size: 0.95rem; }
+
+.result { margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px dashed var(--mist); animation: rise 0.4s ease-out; }
+.addr { color: var(--slate); font-size: 0.95rem; }
+.value span { display: block; margin-top: 0.75rem; font-size: 0.95rem; }
+.value strong { font-size: 2.4rem; letter-spacing: -0.03em; display: block; }
+.value small { color: var(--slate); }
+.verdict { margin-top: 0.75rem; font-weight: 600; }
+.verdict.warn { color: var(--falu); }
+.score { display: flex; align-items: center; gap: 1rem; margin: 1.25rem 0; }
+.score p { font-size: 0.95rem; color: var(--slate); }
+.ring { --p: 0; flex: none; width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--pine) calc(var(--p) * 1%), var(--mist) 0); }
+.ring b { width: 58px; height: 58px; border-radius: 50%; background: var(--paper); display: grid; place-items: center; font-size: 1.3rem; }
+.bars { list-style: none; padding: 0; display: grid; gap: 0.55rem; }
+.bars li { display: grid; grid-template-columns: 9.5rem 1fr 2rem; align-items: center; gap: 0.75rem; font-size: 0.95rem; }
+.bars i { height: 8px; background: var(--mist); border-radius: 4px; overflow: hidden; }
+.bars em { display: block; height: 100%; background: var(--pine); }
+.bars b { text-align: right; }
+.note { margin-top: 0.75rem; font-size: 0.85rem; color: var(--slate); text-align: center; }
+
+.steps ol { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; }
+.steps span { font-size: 3rem; font-weight: 800; color: var(--falu); line-height: 1; }
+.steps h3 { margin: 0.5rem 0; font-size: 1.2rem; }
+.steps p { color: var(--slate); }
+
+.report { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; border-top: 2px solid var(--pine); }
+.report p { color: var(--slate); max-width: 38ch; }
+.report ul { padding-left: 1.2rem; display: grid; gap: 0.75rem; }
+
+.faq details { border-bottom: 1px solid var(--mist); padding: 1rem 0; max-width: 70ch; }
+.faq summary { font-weight: 600; cursor: pointer; }
+.faq details p { margin-top: 0.5rem; color: var(--slate); }
+
+.foot { padding: 2rem clamp(1rem, 5vw, 4rem); color: var(--slate); font-size: 0.9rem; border-top: 1px solid var(--mist); }
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .result { animation: none; } }
+@media (max-width: 860px) {
+  .hero, .report, .steps ol { grid-template-columns: 1fr; }
+  .top nav { display: none; }
+  .bars li { grid-template-columns: 8rem 1fr 2rem; }
+}
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.pair > div { display: grid; gap: 0.5rem; }
+.analyzer button:disabled { opacity: 0.6; cursor: wait; }
+.police { margin-top: 1rem; font-size: 0.92rem; }
+.police summary { cursor: pointer; font-weight: 600; }
+.police ul { padding-left: 1.1rem; margin-top: 0.5rem; display: grid; gap: 0.4rem; color: var(--slate); }
+.lead { display: grid; gap: 0.5rem; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px dashed var(--mist); }
+.check { display: flex; gap: 0.5rem; align-items: center; font-weight: 400 !important; }
+.legal { max-width: 65ch; margin: 0 auto; padding: 4rem 1.25rem; display: grid; gap: 1rem; }
+.legal h1 { font-size: 2.5rem; }
+.hint { color: var(--slate); font-size: 0.85rem; }
+.card { border-top: 1px solid var(--mist); padding-top: 1rem; }
+.card h2 { font-size: 1.3rem; margin-bottom: 0.3rem; }
+.article h2 { font-size: 1.4rem; margin: 1.5rem 0 0.5rem; }
+.article .lede { font-size: 1.2rem; color: var(--slate); }
+.cta-box { margin-top: 2rem; padding: 1.5rem; border-radius: 14px; background: var(--paper); border: 1px solid var(--mist); }
+.guides ul { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+.guides a { font-size: 1.15rem; font-weight: 600; text-underline-offset: 4px; }
