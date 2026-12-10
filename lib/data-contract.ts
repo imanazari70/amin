@@ -16,9 +16,9 @@ export function section<T>(input: Omit<DataSection<T>, "fetchedAt"> & { fetchedA
 }
 
 export function unavailable<T>(source: string, note: string): DataSection<T> {
-  return section({ status: "unavailable", data: null, source: [source], note, fetchedAt: null });
+  return section<T>({ status: "unavailable", data: null, source: [source], note, fetchedAt: null });
 }
 
 export function noData<T>(source: string, note: string, geographicLevel?: string): DataSection<T> {
-  return section({ status: "no_data", data: null, source: [source], note, geographicLevel });
+  return section<T>({ status: "no_data", data: null, source: [source], note, geographicLevel });
 }
