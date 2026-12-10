@@ -69,7 +69,7 @@ async function safeConfiguredProvider<T>(
     }
     return section({ status: "success", data, source: [source, url], geographicLevel });
   } catch (error) {
-    return section({ status: "error", data: null, source: [source], geographicLevel, error: error instanceof Error ? error.message : "Datakällan kunde inte nås." });
+    return section<T>({ status: "error", data: null, source: [source], geographicLevel, error: error instanceof Error ? error.message : "Datakällan kunde inte nås." });
   }
 }
 
@@ -87,7 +87,7 @@ async function getKolada(municipality: string): Promise<DataSection<unknown>> {
     if (!exact) return noData(SOURCES.kolada, "Kommunen kunde inte matchas i Koladas register. Kommunbaserade nyckeltal kräver dessutom val av indikator och mätår.", "kommun");
     return section({ status: "partial", data: exact, source: [SOURCES.kolada, "https://api.kolada.se/v2/municipality"], geographicLevel: "kommun", note: "Kommunmetadata hämtad. Jämförbara kvalitetsindikatorer kräver KPI-val och period." });
   } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.kolada], geographicLevel: "kommun", error: error instanceof Error ? error.message : "Kolada kunde inte nås." });
+    return section<unknown>({ status: "error", data: null, source: [SOURCES.kolada], geographicLevel: "kommun", error: error instanceof Error ? error.message : "Kolada kunde inte nås." });
   }
 }
 
@@ -99,7 +99,7 @@ async function getSmhi(lat: number, lon: number): Promise<DataSection<unknown>> 
     if (!points.length) return noData(SOURCES.smhi, "SMHI returnerade ingen prognos för koordinaterna.", "koordinat / punkt");
     return section({ status: "success", data: { referenceTime: payload.referenceTime, approvedTime: payload.approvedTime, timeSeries: points }, source: [SOURCES.smhi, url], geographicLevel: "koordinat / punkt", period: "Prognos, kommande 24 tidssteg" });
   } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.smhi], geographicLevel: "koordinat / punkt", error: error instanceof Error ? error.message : "SMHI kunde inte nås." });
+    return section<unknown>({ status: "error", data: null, source: [SOURCES.smhi], geographicLevel: "koordinat / punkt", error: error instanceof Error ? error.message : "SMHI kunde inte nås." });
   }
 }
 
@@ -115,7 +115,7 @@ async function getPolice(municipality: string): Promise<DataSection<SafetyData>>
     if (!events.length && !bra) return noData(SOURCES.police, "Inga publicerade polishändelser i svaret och ingen Brå-datamängd har konfigurerats. Detta är inte ett mått på faktisk brottslighet.", "kommun");
     return section({ status: bra ? "success" : "partial", data: { policeEvents: events, bra }, source: [SOURCES.police, ...(braUrl ? [SOURCES.bra, braUrl] : [])], geographicLevel: "kommun", note: "Polishändelser är publicerade händelser och får inte tolkas som fullständig brottsstatistik eller exakta adresspositioner." });
   } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.police, SOURCES.bra], geographicLevel: "kommun", error: error instanceof Error ? error.message : "Säkerhetsdata kunde inte hämtas." });
+    return section<SafetyData>({ status: "error", data: null, source: [SOURCES.police, SOURCES.bra], geographicLevel: "kommun", error: error instanceof Error ? error.message : "Säkerhetsdata kunde inte hämtas." });
   }
 }
 
@@ -160,7 +160,7 @@ async function getEducation(lat: number, lon: number, municipality: string): Pro
       note: hasOfficialStats ? "Skolornas lägen och tillgängliga nyckeltal hämtas från Skolverkets API. Vissa nyckeltal kan saknas eller vara sekretesskyddade vid få elever. Kolada-delen är kommunmetadata, inte skolresultat." : "Skolverkets skolregister hittade enheter, men ingen statistik returnerades för de valda skolformerna. Skolornas lägen är officiella registeruppgifter; inga kvalitetsvärden har uppskattats.",
     });
   } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.skolverket, SOURCES.kolada], geographicLevel: "5 km + kommun", error: error instanceof Error ? error.message : "Skolverkets API kunde inte nås." });
+    return section<EducationData>({ status: "error", data: null, source: [SOURCES.skolverket, SOURCES.kolada], geographicLevel: "5 km + kommun", error: error instanceof Error ? error.message : "Skolverkets API kunde inte nås." });
   }
 }
 
@@ -189,7 +189,7 @@ async function getMobility(lat: number, lon: number): Promise<DataSection<Mobili
     if (!nearbyPlaces.length && !transit) return noData(SOURCES.trafiklab, "Inga hållplatser registrerade i OSM inom sökradien. För realtidsavgångar krävs Trafiklab-nyckel och vald API-produkt.", "5 km");
     return section({ status: transit ? "success" : "partial", data: { nearbyPlaces, transit }, source: [SOURCES.osm, SOURCES.trafiklab], geographicLevel: "5 km", note: "OSM visar registrerade hållplatser, inte tidtabell eller faktisk restid. Trafiklab kräver API-nyckel och API-produkt." });
   } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.osm, SOURCES.trafiklab], geographicLevel: "5 km", error: error instanceof Error ? error.message : "Transportdata kunde inte hämtas." });
+    return section<MobilityData>({ status: "error", data: null, source: [SOURCES.osm, SOURCES.trafiklab], geographicLevel: "5 km", error: error instanceof Error ? error.message : "Transportdata kunde inte hämtas." });
   }
 }
 
