@@ -8,11 +8,12 @@ type Section = { status: DataStatus; data: any; source: string[]; fetchedAt: str
 type Report = { generatedAt: string; property: { address: string | null; municipality: string; coordinates: { lat: number; lon: number } }; quality: { availableSections: number; totalSections: number; noDataSections: number; status: string }; sections: Record<string, Section> };
 
 const titles: Record<string, string> = {
-  market: "Marknad & pris", education: "Skolor & utbildning", safety: "Trygghet & säkerhet",
+  area: "Område (DeSO/RegSO)", market: "Marknad & pris", education: "Skolor & utbildning", safety: "Trygghet & säkerhet",
   environment: "Miljö & klimatrisker", mobility: "Kollektivtrafik & service",
   building: "Byggnad & energi", ownershipCosts: "Köpkostnader", brf: "BRF & föreningens ekonomi",
 };
 const descriptions: Record<string, string> = {
+  area: "SCB · Officiella statistiska områdesgränser 2025. Adressens koordinat matchas mot DeSO och RegSO.",
   market: "SCB PxWebApi v2 · prisutveckling och transaktionsdata på rätt geografisk nivå.",
   education: "Skolverket · Kolada · OpenStreetMap. Skolornas lägen skiljs från kvalitetsindikatorer.",
   safety: "Brå:s publicerade statistik och Polisens händelser redovisas som två olika datatyper.",
