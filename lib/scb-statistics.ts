@@ -163,7 +163,7 @@ export async function getMunicipalHouseMarket(municipality: string): Promise<Dat
       note: "Genomsnittlig köpeskilling och antal sålda permanenta småhus från SCB. Inte ett adress- eller kvarterspris.",
     });
   } catch (error) {
-    return section({
+    return section<MunicipalHouseMarket>({
       status: "error",
       data: null,
       source: ["SCB PxWebApi v2", sourceUrl, MARKET_TABLE_PAGE],
