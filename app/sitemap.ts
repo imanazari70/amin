@@ -1,10 +1,10 @@
 import type { MetadataRoute } from "next";
-import { SITE } from "@/lib/site";
-import { articles } from "@/lib/articles";
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [
-    { url: SITE.url, changeFrequency: "weekly", priority: 1 },
-    { url: `${SITE.url}/guider`, changeFrequency: "weekly", priority: 0.8 },
-    ...articles.map((a) => ({ url: `${SITE.url}/guider/${a.slug}`, lastModified: a.updated, priority: 0.7 })),
-  ];
+  const paths = ["", "/integritetspolicy", "/guider", "/guider/granska-brf", "/guider/budgivning", "/guider/kostnader-vid-kop"];
+  return paths.map(path => ({
+    url: `https://bostadskoll.se${path}`,
+    lastModified: new Date("2026-12-10"),
+    changeFrequency: path.startsWith("/guider") ? "monthly" : "weekly",
+    priority: path === "" ? 1 : 0.7
+  }));
 }

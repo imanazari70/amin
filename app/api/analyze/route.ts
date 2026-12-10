@@ -1,17 +1,27 @@
-import { NextResponse } from "next/server";
-import { analyzeArea } from "@/lib/area";
-import { limited } from "@/lib/ratelimit";
+import { NextRequest, NextResponse } from "next/server";
+import { analyzeProperty } from "@/lib/property-analysis";
+import { enforceRateLimit } from "@/lib/rate-limit";
 
-export async function POST(req: Request) {
-  if (limited(req)) return NextResponse.json({ error: "För många sökningar. Vänta en minut och försök igen." }, { status: 429 });
-  const body = (await req.json().catch(() => ({}))) as { address?: string; listing?: number; sqm?: number };
-  const address = (body.address ?? "").trim().slice(0, 200);
-  if (address.length < 4) return NextResponse.json({ error: "Skriv en gatuadress och ort." }, { status: 400 });
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+export async function POST(request: NextRequest) {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const ip = forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
   try {
-    const report = await analyzeArea(address, body.listing || undefined, body.sqm || undefined);
-    if (!report) return NextResponse.json({ error: "Vi hittade inte adressen. Lägg till ort, t.ex. ”Hornsgatan 54, Stockholm”." }, { status: 404 });
-    return NextResponse.json(report);
-  } catch {
-    return NextResponse.json({ error: "Kartdatan svarar inte just nu. Försök igen om en minut." }, { status: 503 });
+    const rate = await enforceRateLimit(`analyze:${ip}`, 20, 60);
+    if (!rate.allowed) return NextResponse.json({ error: "Du har nått gränsen på 20 analyser per minut. Vänta en stund och försök igen." }, { status: 429 });
+    const body = await request.json();
+    const address = String(body.address || "").trim();
+    const price = body.price === undefined || body.price === null || body.price === "" ? undefined : Number(body.price);
+    const area = body.area === undefined || body.area === null || body.area === "" ? undefined : Number(body.area);
+    if (address.length < 5 || address.length > 180) return NextResponse.json({ error: "Ange en giltig svensk adress." }, { status: 400 });
+    if ((price !== undefined && (!Number.isFinite(price) || price <= 0 || price > 1000000000)) || (area !== undefined && (!Number.isFinite(area) || area <= 0 || area > 10000))) return NextResponse.json({ error: "Ange ett giltigt pris och en giltig boyta." }, { status: 400 });
+    if ((price === undefined) !== (area === undefined)) return NextResponse.json({ error: "Ange både pris och boyta för att beräkna kvadratmeterpris." }, { status: 400 });
+    const result = await analyzeProperty(address, price, area);
+    return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Något gick fel. Försök igen.";
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }
