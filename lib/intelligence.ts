@@ -116,23 +116,47 @@ async function getPolice(municipality: string): Promise<DataSection<SafetyData>>
 }
 
 async function getEducation(lat: number, lon: number, municipality: string): Promise<DataSection<EducationData>> {
+  const apiRoot = "https://api.skolverket.se/planned-educations/v4";
+  const headers = { Accept: "application/vnd.skolverket.plannededucations.api.v4.hal+json" };
   try {
-    const [schools, kolada] = await Promise.all([
-      analyzeSchools(lat, lon).catch(() => null),
+    const [nearbyResponse, kolada] = await Promise.all([
+      getJson(apiRoot + "/compact-school-units?latitude=" + lat + "&longitude=" + lon + "&distance=5&coordinateSystemType=WGS84&page=0&size=100", { headers }, 86400),
       getKolada(municipality),
     ]);
-    const nearbySchools = schools?.schools || [];
-    const hasKolada = kolada.data !== null;
-    if (!nearbySchools.length && !hasKolada) return noData(SOURCES.skolverket, "Inga skolor registrerade i kartkällan och inga kommunuppgifter från Kolada. Skolverkets officiella kvalitetsdata är inte en adressnivåindikator.", "5 km + kommun");
+    const embedded = (nearbyResponse as any)?.body?._embedded;
+    const units = Array.isArray(embedded?.compactSchoolUnits) ? embedded.compactSchoolUnits : [];
+    const unique = new Map<string, any>();
+    for (const unit of units) {
+      if (!unit.schoolUnitCode || unique.has(String(unit.schoolUnitCode))) continue;
+      const schoolLat = Number(unit.wgs84Latitude), schoolLon = Number(unit.wgs84Longitude);
+      if (!Number.isFinite(schoolLat) || !Number.isFinite(schoolLon) || (schoolLat === 0 && schoolLon === 0)) continue;
+      const deltaLat = (schoolLat - lat) * Math.PI / 360;
+      const deltaLon = (schoolLon - lon) * Math.PI / 360;
+      const a = Math.sin(deltaLat) ** 2 + Math.cos(lat * Math.PI / 180) * Math.cos(schoolLat * Math.PI / 180) * Math.sin(deltaLon) ** 2;
+      unique.set(String(unit.schoolUnitCode), { code: String(unit.schoolUnitCode), name: unit.schoolUnitName, latitude: schoolLat, longitude: schoolLon, schoolForms: unit.educationEventTypeOfSchooling || null, distanceKm: Number((6371 * 2 * Math.asin(Math.sqrt(a))).toFixed(2)) });
+    }
+    const nearbySchools = [...unique.values()].sort((a, b) => a.distanceKm - b.distanceKm);
+    const statistics = await Promise.all(nearbySchools.slice(0, 8).map(async school => {
+      const schoolForm = String(school.schoolForms || "").split(",").find((form: string) => ["gr", "fsk", "gy"].includes(form)) || "gr";
+      const statsUrl = apiRoot + "/school-units/" + encodeURIComponent(school.code) + "/statistics/" + schoolForm;
+      try {
+        const response = await getJson(statsUrl, { headers }, 86400) as any;
+        return { schoolCode: school.code, schoolName: school.name, schoolForm, distanceKm: school.distanceKm, statistics: response?.body || null, sourceUrl: statsUrl };
+      } catch {
+        return { schoolCode: school.code, schoolName: school.name, schoolForm, distanceKm: school.distanceKm, statistics: null, sourceUrl: statsUrl, note: "Skolverket publicerade ingen statistik för denna skolenhet/skolform." };
+      }
+    }));
+    const hasOfficialStats = statistics.some(item => item.statistics !== null);
+    if (!nearbySchools.length && kolada.data === null) return noData(SOURCES.skolverket, "Skolverkets register och Kolada returnerade inga uppgifter för den här platsen.", "5 km + kommun");
     return section({
-      status: nearbySchools.length && hasKolada ? "partial" : "partial",
-      data: { nearbySchools, koladaMunicipality: kolada.data },
-      source: [SOURCES.skolverket, SOURCES.kolada, SOURCES.osm],
-      geographicLevel: "5 km + kommun",
-      note: "Skolornas lägen kommer från OpenStreetMap, inte Skolverkets kvalitetsregister. Kolada-delen visar kommunmetadata tills indikatorer och mätår har valts.",
+      status: hasOfficialStats ? "success" : "partial",
+      data: { nearbySchools: statistics.length ? statistics : nearbySchools, koladaMunicipality: kolada.data },
+      source: [apiRoot + "/compact-school-units", apiRoot + "/school-units/{schoolUnitCode}/statistics/{schoolForm}", SOURCES.kolada],
+      geographicLevel: "skolenhet inom 5 km + kommun",
+      note: hasOfficialStats ? "Skolornas lägen och tillgängliga nyckeltal hämtas från Skolverkets API. Vissa nyckeltal kan saknas eller vara sekretesskyddade vid få elever. Kolada-delen är kommunmetadata, inte skolresultat." : "Skolverkets skolregister hittade enheter, men ingen statistik returnerades för de valda skolformerna. Skolornas lägen är officiella registeruppgifter; inga kvalitetsvärden har uppskattats.",
     });
   } catch (error) {
-    return section({ status: "error", data: null, source: [SOURCES.skolverket, SOURCES.kolada], geographicLevel: "5 km + kommun", error: error instanceof Error ? error.message : "Utbildningsdata kunde inte hämtas." });
+    return section({ status: "error", data: null, source: [SOURCES.skolverket, SOURCES.kolada], geographicLevel: "5 km + kommun", error: error instanceof Error ? error.message : "Skolverkets API kunde inte nås." });
   }
 }
 
